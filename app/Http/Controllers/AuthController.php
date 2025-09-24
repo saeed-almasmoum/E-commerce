@@ -2,39 +2,46 @@
 
 namespace App\Http\Controllers;
 
+use App\Constants\MessageConstants;
 use Illuminate\Http\Request;
 use App\Models\User;
+use App\Otp\UserRegistrationOtp;
+use App\Traits\ApiResponseTrait;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Validator;
+use SadiqSalau\LaravelOtp\Facades\Otp;
 use Tymon\JWTAuth\Facades\JWTAuth;
 use Tymon\JWTAuth\Exceptions\JWTException;
 
 class AuthController extends Controller
 {
+    use ApiResponseTrait;
     public function register(Request $request)
     {
-        $request->validate([
+        // التحقق من صحة البيانات المدخلة
+        $validator = Validator::make($request->all(), [
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users',
-            'password' => 'required|string|min:6|confirmed',
+            'password' => 'required|string|min:6',
         ]);
 
-        $user = User::create([
-            'name' => $request->name,
-            'email' => $request->email,
-            'password' => Hash::make($request->password),
-        ]);
-
-        try {
-            $token = JWTAuth::fromUser($user);
-        } catch (JWTException $e) {
-            return response()->json(['error' => 'Could not create token'], 500);
+        if ($validator->fails()) {
+            return $this->apiResponse(null, $validator->errors(), 400);
         }
 
-        return response()->json([
-            'token' => $token,
-            'user' => $user,
-        ], 201);
+        $otp = Otp::identifier($request->email)->send(
+            new UserRegistrationOtp(
+                name: $request->name,
+                email: $request->email,
+                password: $request->password
+            ),
+            Notification::route('mail', $request->email)
+        );
+
+
+        return $this->apiResponse($otp['status'], MessageConstants::QUERY_EXECUTED,200);
     }
 
     public function login(Request $request)
@@ -43,16 +50,17 @@ class AuthController extends Controller
 
         try {
             if (!$token = JWTAuth::attempt($credentials)) {
-                return response()->json(['error' => 'Invalid credentials'], 401);
+                return $this->apiResponse(null, 'Invalid credentials', 401);
             }
         } catch (JWTException $e) {
-            return response()->json(['error' => 'Could not create token'], 500);
+            return $this->apiResponse(null, 'Could not create token', 500);
         }
 
-        return response()->json([
+   $data=[
             'token' => $token,
             'expires_in' => auth('api')->factory()->getTTL() * 60,
-        ]);
+        ];
+        return $this->apiResponse($data, MessageConstants::QUERY_EXECUTED, 200);
     }
 
     public function logout()
